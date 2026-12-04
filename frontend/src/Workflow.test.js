@@ -31,8 +31,9 @@ test('follows the real app/API adapters from source selection through join, run,
       limits: { maxSources: 6, maxSteps: 50, maxCombinedInputBytes: 26214400 } });
     for (const dataset of sources) {
       if (url === `/api/etl/datasets/${dataset.id}/`) return response({ dataset });
-      if (url === `/api/etl/datasets/${dataset.id}/preview/`) return response({ preview: { columns,
-        final_rows: 26, rows: Array.from({ length: 10 }, (_, index) => ({ order_id: `ORD${index + 1}` })) } });
+      if (url.startsWith(`/api/etl/datasets/${dataset.id}/rows/`)) return response({ columns,
+        page: 1, page_size: 25, total_count: 26, total_pages: 2,
+        rows: Array.from({ length: 25 }, (_, index) => ({ order_id: `ORD${index + 1}` })) });
     }
     if (url === '/api/etl/runs/' && options.method === 'POST') {
       submitted = JSON.parse(options.body);

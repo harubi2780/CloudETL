@@ -1,9 +1,11 @@
 import React, { useState } from 'react';
 import {
   CAST_TYPES,
+  NUMERIC_MERGE_OPERATIONS,
   dataType,
   defaultOperatorForType,
   filterOperatorsForType,
+  isNumericMergeColumns,
   normalizeCastType,
 } from '../../lib/pipeline/workflow';
 import DateTimeFilterInput from './DateTimeFilterInput';
@@ -21,6 +23,7 @@ const known = {
   inputFormat: ['auto', 'YYYY-MM-DD', 'DD/MM/YYYY', 'MM/DD/YYYY', 'YYYY/MM/DD'],
   outputFormat: ['YYYY-MM-DD', 'YYYY-MM-DD HH:mm:ss', 'ISO_8601'],
   how: ['left', 'right', 'inner', 'outer'],
+  operation: NUMERIC_MERGE_OPERATIONS,
 };
 const optionLabels = {
   first: 'Keep first match', last: 'Keep last match',
@@ -34,6 +37,7 @@ const optionLabels = {
   is_true: 'Is true', is_false: 'Is false', after: 'After date', before: 'Before date',
   left: 'Keep every row from the current data', right: 'Keep every row from the added file',
   inner: 'Keep matching rows only', outer: 'Keep every row from both',
+  sum: 'Sum (+)', average: 'Average (mean)', subtract: 'Subtract (-)', multiply: 'Multiply (×)', divide: 'Divide (÷)',
 };
 const numeric = (type) => /^(int|uint|float|double|decimal|number|numeric)/i.test(type || '');
 
@@ -160,18 +164,39 @@ export default function WorkflowStepConfig({
   }
 
   if (type === 'merge_columns') {
+    const isNumericMerge = isNumericMergeColumns(config.columns || [], columns);
     return <>
       <ColumnChecks label="Columns to merge" columns={columns} selected={config.columns} disabled={disabled}
-        onChange={(selected) => update({ columns: selected })} />
+        onChange={(selected) => {
+          const nextConfig = { ...config, columns: selected };
+          if (isNumericMergeColumns(selected, columns)) {
+            nextConfig.operation = nextConfig.operation || 'sum';
+            delete nextConfig.separator;
+          } else {
+            delete nextConfig.operation;
+            nextConfig.separator = nextConfig.separator ?? ' ';
+          }
+          onChange(nextConfig);
+        }} />
       <label className="etl-field">New column name
         <input type="text" maxLength={255} value={config.newColumnName ?? ''} disabled={disabled}
           onChange={(event) => update({ newColumnName: event.target.value })} />
       </label>
-      <label className="etl-field">Separator
-        <input type="text" maxLength={32} value={config.separator ?? ' '} disabled={disabled}
-          onChange={(event) => update({ separator: event.target.value })} />
-      </label>
-      <p className="etl-muted">Choose at least two columns. Trimmed text values are combined into a new column.</p>
+      {isNumericMerge ? (
+        <>
+          <SelectField label="Calculation" value={config.operation || 'sum'} values={options('operation')} disabled={disabled}
+            onChange={(operation) => update({ operation })} />
+          <p className="etl-muted">All selected columns are numeric. Values are calculated row by row into the new column.</p>
+        </>
+      ) : (
+        <>
+          <label className="etl-field">Separator
+            <input type="text" maxLength={32} value={config.separator ?? ' '} disabled={disabled}
+              onChange={(event) => update({ separator: event.target.value })} />
+          </label>
+          <p className="etl-muted">Choose at least two columns. Trimmed text values are combined into a new column.</p>
+        </>
+      )}
     </>;
   }
 

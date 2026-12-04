@@ -187,6 +187,14 @@ def apply_step(frame, step, sources):
         if config["newColumnName"] in frame.columns:
             raise ETLError("The merged column name already exists.", code="invalid_column")
         check_shape(len(frame), len(frame.columns) + 1)
+        col_types = {col["name"]: col["type"] for col in _frame_columns(frame)}
+        if all(col_types.get(col) in ("integer", "float") for col in config["columns"]):
+            return transform.mergeNumericColumns(
+                frame,
+                config["columns"],
+                config["newColumnName"],
+                config.get("operation") or "sum",
+            )
         return transform.mergeTextColumns(frame, config["columns"], config["newColumnName"], config["separator"])
     if kind == "drop_duplicates":
         for rule in config["rules"]:
@@ -357,7 +365,7 @@ def serialize_result(frame, file_format):
     elif file_format in ("csv", "tsv"):
         text_output = io.StringIO()
         load.exportFile(frame, text_output, file_type=file_format)
-        output.write(text_output.getvalue().encode("utf-8"))
+        output.write(text_output.getvalue().encode("utf-8-sig"))
     elif file_format == "json":
         output.write(frame.to_json(orient="records", date_format="iso", force_ascii=False).encode("utf-8"))
     elif file_format == "xlsx":

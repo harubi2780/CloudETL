@@ -43,6 +43,10 @@
 .workbook-sheet-heading > div:last-child { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; }
 .workbook-sheet-heading button { min-height: 25px; padding: 2px 6px; font-size: 11px; }
 .workbook-start { color: #194d33; font-size: 11px; font-weight: 600; }
+.workbook-sheet-meta { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 4px 8px; border-bottom: 1px solid #e3eae5; background: #fbfcfa; font-size: 11px; color: #3f4e46; flex-wrap: wrap; }
+.workbook-page-size { display: inline-flex; align-items: center; gap: 6px; font-size: 11px; color: #3f4e46; }
+.workbook-page-size select { min-height: 24px; padding: 1px 6px; font-size: 11px; border: 1px solid #9db0a4; border-radius: 4px; background: #fff; color: #16211c; }
+.workbook-pane > .etl-pagination { padding: 6px 8px; border-top: 1px solid #d5dfd9; background: #fbfcfa; }
 .workbook-pane > .sheet { display: flex; flex-direction: column; flex: 1; min-height: 0; border: 0; }
 .workbook-pane > .sheet .sheet-scroll { flex: 1; min-height: 0; max-height: none; }
 .workbook-pane > .sheet .sheet-valuebar, .workbook-pane > .sheet .sheet-help { flex-shrink: 0; }

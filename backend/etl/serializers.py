@@ -15,6 +15,7 @@ MAX_RESULT_BYTES = 25 * 1024 * 1024
 FORMATS = ("csv", "tsv")
 DATETIME_INPUT_FORMATS = ("auto", "YYYY-MM-DD", "DD/MM/YYYY", "MM/DD/YYYY", "YYYY/MM/DD")
 DATETIME_OUTPUT_FORMATS = ("YYYY-MM-DD", "YYYY-MM-DD HH:mm:ss", "ISO_8601")
+MERGE_NUMERIC_OPERATIONS = ("sum", "average", "subtract", "multiply", "divide")
 FILTER_OPERATORS = (
     "greater_than", "less_than", "greater_or_equal", "less_or_equal",
     "equals", "not_equals", "contains", "starts_with", "ends_with",
@@ -39,7 +40,7 @@ OPERATIONS = {
         "conditions": [{"column": "column", "operator": list(FILTER_OPERATORS), "value": "scalar (numeric for comparisons, string for text/date, omitted for boolean flags)"}],
         "operatorsByType": FILTER_OPERATORS_BY_TYPE,
     },
-    "merge_columns": {"columns": "column list (at least 2)", "newColumnName": "column", "separator": "string"},
+    "merge_columns": {"columns": "column list (at least 2)", "newColumnName": "column", "separator": "string", "operation": list(MERGE_NUMERIC_OPERATIONS)},
     "join": {"datasetId": "dataset UUID", "on": "column", "how": ["left", "right", "inner", "outer"]},
     "concat": {"datasetIds": "dataset UUID list"},
 }
@@ -160,7 +161,12 @@ def validate_config(kind, raw, path):
             invalid(path, "Enter valid Unicode text.")
         if any(ord(char) < 32 or ord(char) == 127 for char in separator):
             invalid(path, "Control characters are not allowed.")
-        return {"columns": selected, "newColumnName": new_name, "separator": separator}
+        result = {"columns": selected, "newColumnName": new_name}
+        if "operation" in config and config["operation"] is not None:
+            result["operation"] = choice(config["operation"], MERGE_NUMERIC_OPERATIONS, path)
+        else:
+            result["separator"] = separator
+        return result
     if kind == "string_transform" and "rules" not in config:
         config = {"rules": [{"column": col, "trim": config.get("trim", False), "caseMode": config.get("caseMode", "none")}
                             for col in columns(config.get("columns"), path)]}

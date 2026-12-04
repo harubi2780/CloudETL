@@ -659,3 +659,22 @@ class EtlExtractionAndExportTests(TestCase):
         self.assertEqual(adapter._arrow_type_to_canonical(pa.date32()), "datetime")
         self.assertEqual(adapter._arrow_type_to_canonical(pa.null()), "string")
         self.assertEqual(adapter._arrow_type_to_canonical(pa.decimal128(10, 2)), "float")
+
+    def test_merge_columns_calculates_when_all_numeric_and_concatenates_when_mixed(self):
+        frame = pd.DataFrame({
+            "a": pd.Series([10, 20], dtype="int64"),
+            "b": pd.Series([2, 0], dtype="int64"),
+            "label": pd.Series(["x", "y"], dtype="object"),
+        })
+        sum_out = run(frame, step("merge_columns", {"columns": ["a", "b"], "newColumnName": "total", "operation": "sum"}))
+        self.assertEqual(list(sum_out["total"]), [12, 20])
+
+        avg_out = run(frame, step("merge_columns", {"columns": ["a", "b"], "newColumnName": "avg", "operation": "average"}))
+        self.assertEqual(list(avg_out["avg"]), [6.0, 10.0])
+
+        div_out = run(frame, step("merge_columns", {"columns": ["a", "b"], "newColumnName": "ratio", "operation": "divide"}))
+        self.assertEqual(div_out["ratio"].iloc[0], 5.0)
+        self.assertTrue(pd.isna(div_out["ratio"].iloc[1]))
+
+        mixed_out = run(frame, step("merge_columns", {"columns": ["label", "a"], "newColumnName": "tag", "separator": "-"}))
+        self.assertEqual(list(mixed_out["tag"]), ["x-10", "y-20"])

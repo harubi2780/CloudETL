@@ -295,3 +295,27 @@ test('removing rule 1 in filter_rows does not leak datetime rejection hint onto 
   await userEvent.click(screen.getByRole('button', { name: 'Remove rule 1' }));
   expect(screen.queryByText('Use the calendar or enter YYYY-MM-DD or YYYY-MM-DD HH:mm:ss.')).not.toBeInTheDocument();
 });
+
+test('merge_columns hides separator and shows calculation options when all selected columns are numeric', async () => {
+  const mixedColumns = [
+    { name: 'qty', type: 'integer' },
+    { name: 'price', type: 'float' },
+    { name: 'label', type: 'string' },
+  ];
+  render(
+    <Harness
+      type="merge_columns"
+      columns={mixedColumns}
+      config={{ columns: ['qty', 'price'], newColumnName: 'total', operation: 'sum', separator: ' ' }}
+    />,
+  );
+  expect(screen.queryByLabelText('Separator')).not.toBeInTheDocument();
+  expect(screen.getByLabelText('Calculation')).toHaveValue('sum');
+  await userEvent.selectOptions(screen.getByLabelText('Calculation'), 'average');
+  expect(configuration().operation).toBe('average');
+
+  await userEvent.click(screen.getByLabelText('label'));
+  expect(screen.queryByLabelText('Calculation')).not.toBeInTheDocument();
+  expect(screen.getByLabelText('Separator')).toBeInTheDocument();
+  expect(configuration().operation).toBeUndefined();
+});

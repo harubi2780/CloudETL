@@ -390,4 +390,25 @@ describe('workflow validation', () => {
     expect(errors([step('filter_rows', { conditions: [{ column: 'city', operator: 'equals', value: 'not-a-date' }] })], [dated]))
       .toEqual([]);
   });
+
+  test('numeric merge_columns projects numeric schema, validates without separator, and describes calculation', () => {
+    const numSource = {
+      ...primary,
+      columns: [
+        { name: 'qty', type: 'integer' },
+        { name: 'bonus', type: 'integer' },
+        { name: 'city', type: 'string' },
+      ],
+    };
+    const sumStep = step('merge_columns', { columns: ['qty', 'bonus'], newColumnName: 'total', operation: 'sum' });
+    const avgStep = step('merge_columns', { columns: ['qty', 'bonus'], newColumnName: 'avg', operation: 'average' });
+    const mixStep = step('merge_columns', { columns: ['qty', 'city'], newColumnName: 'joined', separator: '-' });
+
+    expect(nextSchema(numSource.columns, sumStep, [])).toEqual([...numSource.columns, { name: 'total', type: 'integer' }]);
+    expect(nextSchema(numSource.columns, avgStep, [])).toEqual([...numSource.columns, { name: 'avg', type: 'float' }]);
+    expect(nextSchema(numSource.columns, mixStep, [])).toEqual([...numSource.columns, { name: 'joined', type: 'string' }]);
+    expect(errors([sumStep, avgStep, mixStep], [numSource])).toEqual([]);
+    expect(describeStep(sumStep)).toBe('Calculate Sum of qty, bonus into "total"');
+    expect(describeStep(avgStep)).toBe('Calculate Average of qty, bonus into "avg"');
+  });
 });

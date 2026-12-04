@@ -2,12 +2,13 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import datasetsApi from '../api/datasets';
 import etlApi from '../api/etl';
 import DataTable from '../components/etl/DataTable';
+import Pagination from '../components/etl/Pagination';
 import Spinner from '../components/etl/Spinner';
 import AppliedStepsPanel from '../components/pipeline/AppliedStepsPanel';
 import SourceTabs from '../components/pipeline/SourceTabs';
 import WorkbookToolbar from '../components/pipeline/WorkbookToolbar';
 import { clearPipelineDraft, loadPipelineDraft, savePipelineDraft } from '../lib/pipeline/draftStorage';
-import { combinedSourceIds, dataType, defaultOperatorForType, newStep, schemasFor, sourceIds, validateWorkflow } from '../lib/pipeline/workflow';
+import { combinedSourceIds, dataType, defaultOperatorForType, isNumericMergeColumns, newStep, schemasFor, sourceIds, validateWorkflow } from '../lib/pipeline/workflow';
 import { Link, navigate } from '../navigation';
 import './EtlWorkflow.css';
 import './Workbook.css';
@@ -75,13 +76,14 @@ export default function PipelinesPage({ search = '', user = null, onSessionExpir
   const previewVersions = useRef(new Map());
   const mounted = useRef(true);
 
-  const loadPreview = useCallback(async (id, signal) => {
+  const loadPreview = useCallback(async (id, signal, page = 1, pageSize = 25) => {
     const version = (previewVersions.current.get(id) || 0) + 1;
     previewVersions.current.set(id, version);
     setSources((items) => items.map((item) => item.id === id ? { ...item, status: 'loading', error: '' } : item));
     try {
-      const { preview } = await etlApi.preview(id, { signal });
+      const data = await etlApi.datasetRows(id, { page, pageSize, signal });
       if (!mounted.current || signal.aborted || previewVersions.current.get(id) !== version) return;
+      const preview = { ...data, final_rows: data.total_count };
       setSources((items) => items.map((item) => item.id === id ? {
         ...item, status: 'ready', preview, columns: preview.columns.map((column) => ({ ...column, type: dataType(column.type) })),
       } : item));
@@ -91,6 +93,13 @@ export default function PipelinesPage({ search = '', user = null, onSessionExpir
       setSources((items) => items.map((item) => item.id === id ? { ...item, status: 'error', error: error.message } : item));
     }
   }, [onSessionExpired]);
+
+  function changeSourcePage(id, nextPage, nextPageSize) {
+    previewRequests.current.get(id)?.abort();
+    const controller = new AbortController();
+    previewRequests.current.set(id, controller);
+    loadPreview(id, controller.signal, nextPage, nextPageSize);
+  }
 
   useEffect(() => {
     mounted.current = true;
@@ -468,7 +477,16 @@ export default function PipelinesPage({ search = '', user = null, onSessionExpir
       const column = columns[0];
       if (column) {
         if (type === 'select_columns') step.config.selectedColumns = columns;
-        if (type === 'merge_columns' && columns.length >= 2) step.config.columns = columns;
+        if (type === 'merge_columns' && columns.length >= 2) {
+          step.config.columns = columns;
+          if (isNumericMergeColumns(columns, targetColumns)) {
+            step.config.operation = step.config.operation || 'sum';
+            delete step.config.separator;
+          } else {
+            delete step.config.operation;
+            step.config.separator = step.config.separator ?? ' ';
+          }
+        }
         if (type === 'drop_duplicates') step.config.rules = [{ allColumns: false, columns, keep: 'first' }];
         if (type === 'handle_null') step.config.rules = columns.map((name) => ({ column: name, strategy: 'drop' }));
         if (type === 'string_transform') step.config.rules = columns.map((name) => ({ column: name, trim: true, caseMode: 'none' }));
@@ -647,12 +665,43 @@ export default function PipelinesPage({ search = '', user = null, onSessionExpir
           <button type="button" aria-label={'Remove source ' + source.filename} onClick={(event) => { event.stopPropagation(); removeSource(source.id); }}>Remove source</button>
         </div>
       </div>
-      {source.status === 'loading' && <div className="workbook-empty" role="status"><Spinner />Extracting the first ten rows…</div>}
-      {source.status === 'error' && <div className="workbook-empty"><p role="alert">{source.error}</p><button type="button" onClick={() => { const controller = new AbortController(); previewRequests.current.set(source.id, controller); loadPreview(source.id, controller.signal); }}>Retry preview</button></div>}
-      {source.status === 'ready' && <DataTable columns={source.preview.columns} rows={source.preview.rows} caption={'Source preview · ' + source.filename}
-        selectionKey={source.id + ':' + primaryId} selectedColumns={isFocused ? selectedColumns : []}
-        onColumnSelectionChange={(cols) => { setFocusId(source.id); setSelectedColumns(cols); }}
-        onCellSelect={(cell) => selectCellForSource(source.id, cell)} disabled={busy} />}
+      {source.status === 'loading' && <div className="workbook-empty" role="status"><Spinner />Loading dataset rows…</div>}
+      {source.status === 'error' && <div className="workbook-empty"><p role="alert">{source.error}</p><button type="button" onClick={() => changeSourcePage(source.id, source.preview?.page || 1, source.preview?.page_size || 25)}>Retry preview</button></div>}
+      {source.status === 'ready' && <>
+        <div className="workbook-sheet-meta" onClick={(event) => event.stopPropagation()}>
+          <span aria-live="polite">
+            Rows {source.preview.total_count ? (source.preview.page - 1) * source.preview.page_size + 1 : 0}
+            –{Math.min(source.preview.page * source.preview.page_size, source.preview.total_count)} of {source.preview.total_count}
+          </span>
+          <label className="workbook-page-size">
+            Rows per page
+            <select
+              aria-label={`Rows per page for ${source.filename}`}
+              value={source.preview.page_size}
+              disabled={busy}
+              onChange={(event) => changeSourcePage(source.id, 1, Number(event.target.value))}
+            >
+              <option value={10}>10</option>
+              <option value={25}>25</option>
+              <option value={50}>50</option>
+              <option value={100}>100</option>
+            </select>
+          </label>
+        </div>
+        <DataTable columns={source.preview.columns} rows={source.preview.rows} caption={'Source preview · ' + source.filename}
+          rowOffset={(source.preview.page - 1) * source.preview.page_size}
+          selectionKey={`${source.id}:${primaryId}:${source.preview.page}:${source.preview.page_size}`} selectedColumns={isFocused ? selectedColumns : []}
+          onColumnSelectionChange={(cols) => { setFocusId(source.id); setSelectedColumns(cols); }}
+          onCellSelect={(cell) => selectCellForSource(source.id, cell)} disabled={busy} />
+        <Pagination
+          page={source.preview.page}
+          totalPages={source.preview.total_pages}
+          totalCount={source.preview.total_count}
+          onPageChange={(nextPage) => changeSourcePage(source.id, nextPage, source.preview.page_size)}
+          disabled={busy}
+          label={`Pages for ${source.filename}`}
+        />
+      </>}
     </div>;
   }
 
@@ -741,7 +790,7 @@ export default function PipelinesPage({ search = '', user = null, onSessionExpir
                     {renderSheetPane(effectiveCompareSource, 'right')}
                   </div>
                 ) : renderSheetPane(previewSource, 'single')
-              ) : <div className="workbook-empty"><h2>Start with your data</h2><p>Add a saved file to preview its columns and first ten rows.</p><button type="button" data-source-picker-trigger="true" onClick={() => { dismissSavedDrawer(); setSourcePicker(true); }}>Add source</button><Link to="/dashboard/datasets" className="button button-secondary">Upload new files</Link></div>}
+              ) : <div className="workbook-empty"><h2>Start with your data</h2><p>Add a saved file to view its columns and rows.</p><button type="button" data-source-picker-trigger="true" onClick={() => { dismissSavedDrawer(); setSourcePicker(true); }}>Add source</button><Link to="/dashboard/datasets" className="button button-secondary">Upload new files</Link></div>}
             </div>
           </div>
           <AppliedStepsPanel steps={steps} activeId={activeId} schemas={schemas} sources={sources} sourcesById={sourcesById} primaryId={primaryId} capabilities={caps} validation={validation}
@@ -751,7 +800,7 @@ export default function PipelinesPage({ search = '', user = null, onSessionExpir
             onChange={(config) => change(() => setSteps((items) => items.map((step) => step.id === activeId ? { ...step, config } : step)))} />
         </div>
         <footer className="workbook-statusbar">
-          <span>{activeSource?.status === 'ready' ? `${activeSource.filename} · First ${activeSource.preview.rows.length} of ${activeSource.preview.final_rows} rows · Original data` : 'Source preview'} · {steps.filter((step) => step.enabled).length} active {steps.filter((step) => step.enabled).length === 1 ? 'step' : 'steps'} · One output</span>
+          <span>{activeSource?.status === 'ready' ? `${activeSource.filename} · ${activeSource.preview.total_count} rows · Original data` : 'Source preview'} · {steps.filter((step) => step.enabled).length} active {steps.filter((step) => step.enabled).length === 1 ? 'step' : 'steps'} · One output</span>
           <details className="workbook-info"><summary>Preview details</summary><div>Data shown above is the original source; transformed rows appear after execution. Types are inferred; phone numbers may lose leading zeros and mixed dates may need review. Current-session drafts are preserved while navigating across workspace pages.</div></details>
           <div id="workbook-validation" aria-live="polite">
             {validation.length ? (

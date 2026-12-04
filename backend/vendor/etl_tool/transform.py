@@ -264,6 +264,41 @@ def mergeTextColumns(
     return df
 
 
+def mergeNumericColumns(
+    df: pd.DataFrame,
+    columns_to_merge: List[str],
+    new_column_name: str,
+    operation: str = "sum",
+) -> pd.DataFrame:
+    """Tính toán trên các cột số và lưu kết quả vào 1 cột mới."""
+    df = df.copy()
+    valid_cols = [c for c in columns_to_merge if c in df.columns]
+    if len(valid_cols) < 2:
+        return df
+
+    numeric_df = df[valid_cols].apply(pd.to_numeric, errors="coerce")
+    if operation == "average":
+        result = numeric_df.mean(axis=1)
+    elif operation == "subtract":
+        result = numeric_df[valid_cols[0]]
+        for col in valid_cols[1:]:
+            result = result - numeric_df[col]
+    elif operation == "multiply":
+        result = numeric_df[valid_cols[0]]
+        for col in valid_cols[1:]:
+            result = result * numeric_df[col]
+    elif operation == "divide":
+        result = numeric_df[valid_cols[0]].astype(float)
+        for col in valid_cols[1:]:
+            denom = numeric_df[col].replace(0, float("nan"))
+            result = result / denom
+    else:
+        result = numeric_df.sum(axis=1, min_count=1)
+
+    df[new_column_name] = result
+    return df
+
+
 # =============================================================================
 # C. BỘ THÔNG DỊCH ĐỌC TRỰC TIẾP JSON CỦA FRONTEND REACT
 # =============================================================================

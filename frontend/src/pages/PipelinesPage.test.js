@@ -9,7 +9,7 @@ jest.mock('../api/datasets', () => ({ __esModule: true, default: { list: jest.fn
 jest.mock('../api/etl', () => ({
   __esModule: true,
   default: {
-    capabilities: jest.fn(), dataset: jest.fn(), preview: jest.fn(), submit: jest.fn(), getRun: jest.fn(),
+    capabilities: jest.fn(), dataset: jest.fn(), datasetRows: jest.fn(), preview: jest.fn(), submit: jest.fn(), getRun: jest.fn(),
     listPipelines: jest.fn(), getPipeline: jest.fn(), createPipeline: jest.fn(), updatePipeline: jest.fn(), deletePipeline: jest.fn(),
   },
 }));
@@ -28,7 +28,10 @@ const columns = [{ name: 'order_id', type: 'str' }, { name: 'city', type: 'str' 
 const preview = {
   columns,
   rows: Array.from({ length: 10 }, (_, index) => ({ order_id: `ORD${index + 1}`, city: `City ${index + 1}`, amount: index * 100 })),
-  final_rows: 12,
+  page: 1,
+  page_size: 25,
+  total_count: 12,
+  total_pages: 1,
 };
 const capabilities = () => ({
   operations: Object.fromEntries(operations.map(({ type }) => [type, {}])),
@@ -57,7 +60,7 @@ function selectStep(index, label) {
 
 async function ready(search = sourceSearch) {
   const view = render(<PipelinesPage search={search} />);
-  await screen.findByText(/First 10 of 12 rows · Original data/);
+  await screen.findByText(/Rows 1–12 of 12/);
   await waitFor(() => expect(within(screen.getByRole('toolbar', { name: 'Transformations' })).getAllByRole('button')[0]).toBeEnabled());
   return view;
 }
@@ -68,9 +71,9 @@ beforeEach(() => {
   etlApi.capabilities.mockResolvedValue(capabilities());
   datasetsApi.list.mockResolvedValue(library());
   etlApi.dataset.mockImplementation(async (id) => ({ dataset: [orders, customers, third, storageOnly].find((item) => item.id === id) }));
-  etlApi.preview.mockImplementation(async (id) => ({ preview: id === customerId
-    ? { columns: [{ name: 'order_id', type: 'str' }, { name: 'customer_tier', type: 'str' }], rows: [{ order_id: 'ORD1', customer_tier: 'VIP' }], final_rows: 1 }
-    : preview }));
+  etlApi.datasetRows.mockImplementation(async (id) => (id === customerId
+    ? { columns: [{ name: 'order_id', type: 'str' }, { name: 'customer_tier', type: 'str' }], rows: [{ order_id: 'ORD1', customer_tier: 'VIP' }], page: 1, page_size: 25, total_count: 1, total_pages: 1 }
+    : preview));
   etlApi.submit.mockResolvedValue({ run: { id: runId, status: 'queued' } });
   etlApi.listPipelines.mockResolvedValue({ pipelines: [], page: 1, total_pages: 1, total_count: 0 });
   etlApi.createPipeline.mockResolvedValue({ pipeline: { id: '30000000-0000-0000-0000-000000000001', name: 'Data cleaning pipeline', configuration: {} } });
@@ -95,7 +98,7 @@ test('extracts actual URL source metadata and shows ten original rows without si
   expect(await screen.findByRole('heading', { name: 'Source preview: orders.csv' })).toBeInTheDocument();
   expect(await screen.findByRole('cell', { name: 'ORD10' })).toBeInTheDocument();
   expect(etlApi.dataset).toHaveBeenCalledWith(sourceId, { signal: expect.any(AbortSignal) });
-  expect(etlApi.preview).toHaveBeenCalledWith(sourceId, { signal: expect.any(AbortSignal) });
+  expect(etlApi.datasetRows).toHaveBeenCalledWith(sourceId, { page: 1, pageSize: 25, signal: expect.any(AbortSignal) });
   const table = screen.getByRole('table');
   expect(within(table).getAllByRole('row')).toHaveLength(11);
   expect(within(table).getByRole('columnheader', { name: /amount/ })).toHaveTextContent('float64');
@@ -153,8 +156,8 @@ test('retrying the saved source library preserves the edited pipeline and steps'
 });
 
 test('source preview failure blocks submission and retries extraction', async () => {
-  etlApi.preview.mockRejectedValueOnce({ message: 'Source cannot be read.' });
-  etlApi.preview.mockResolvedValueOnce({ preview });
+  etlApi.datasetRows.mockRejectedValueOnce({ message: 'Source cannot be read.' });
+  etlApi.datasetRows.mockResolvedValueOnce(preview);
   render(<PipelinesPage search={sourceSearch} />);
   expect(await screen.findByRole('alert')).toHaveTextContent('Source cannot be read.');
   expect(screen.getByRole('button', { name: 'Run pipeline' })).toBeDisabled();
@@ -165,7 +168,7 @@ test('source preview failure blocks submission and retries extraction', async ()
   expect(screen.getByRole('button', { name: 'Run pipeline' })).toBeDisabled();
   addOperation('string_transform');
   expect(screen.getByRole('button', { name: 'Run pipeline' })).toBeEnabled();
-  expect(etlApi.preview).toHaveBeenCalledTimes(2);
+  expect(etlApi.datasetRows).toHaveBeenCalledTimes(2);
 });
 
 test('capability loading failures retry and unauthorized requests expire the session', async () => {
@@ -327,18 +330,18 @@ test('rejects malformed dataset identifiers before requesting metadata', async (
   render(<PipelinesPage search="?datasets=../../private.csv" />);
   expect(await screen.findByRole('alert')).toHaveTextContent('Choose valid datasets within the source limit.');
   expect(etlApi.dataset).not.toHaveBeenCalled();
-  expect(etlApi.preview).not.toHaveBeenCalled();
+  expect(etlApi.datasetRows).not.toHaveBeenCalled();
 });
 
 test('aborts initial source extraction when the builder unmounts', async () => {
   let finishPreview;
-  etlApi.preview.mockImplementationOnce(() => new Promise((resolve) => { finishPreview = resolve; }));
+  etlApi.datasetRows.mockImplementationOnce(() => new Promise((resolve) => { finishPreview = resolve; }));
   const { unmount } = render(<PipelinesPage search={sourceSearch} />);
-  await screen.findByText('Extracting the first ten rows…');
-  const signal = etlApi.preview.mock.calls[0][1].signal;
+  await screen.findByText('Loading dataset rows…');
+  const signal = etlApi.datasetRows.mock.calls[0][1].signal;
   unmount();
   expect(signal.aborted).toBe(true);
-  await act(async () => { finishPreview({ preview }); });
+  await act(async () => { finishPreview(preview); });
 });
 
 test('a selected source column prefills a clean-text step without changing the source preview', async () => {
@@ -502,7 +505,7 @@ test('preserves draft sources and steps across navigation, isolates per user, an
   const userA = { id: 101, username: 'alice' };
   const userB = { id: 202, username: 'bob' };
   const view = render(<PipelinesPage search={sourceSearch} user={userA} />);
-  await screen.findByText(/First 10 of 12 rows · Original data/);
+  await screen.findByText(/Rows 1–12 of 12/);
   fireEvent.change(screen.getByLabelText('Pipeline name'), { target: { value: 'Preserved draft' } });
   addOperation('string_transform');
   addOperation('merge_columns');
@@ -516,7 +519,7 @@ test('preserves draft sources and steps across navigation, isolates per user, an
 
   // Returning as userA with empty search restores sources, name, and steps
   const { unmount: unmountRestored } = render(<PipelinesPage search="" user={userA} />);
-  await screen.findByText(/First 10 of 12 rows · Original data/);
+  await screen.findByText(/Rows 1–12 of 12/);
   expect(screen.getByLabelText('Pipeline name')).toHaveValue('Preserved draft');
   expect(screen.getByRole('button', { name: /^1\s*Clean text/ })).toBeInTheDocument();
   expect(screen.getByRole('button', { name: /^2\s*Merge columns/ })).toBeInTheDocument();
@@ -533,7 +536,7 @@ test('preserves draft sources and steps across navigation, isolates per user, an
   // New draft button also clears an active draft
   unmountAfterSubmit();
   const { unmount: unmountLoadedAgain } = render(<PipelinesPage search={sourceSearch} user={userA} />);
-  await screen.findByText(/First 10 of 12 rows · Original data/);
+  await screen.findByText(/Rows 1–12 of 12/);
   fireEvent.click(screen.getByRole('button', { name: 'New draft' }));
   expect(screen.getByRole('button', { name: 'Sources (0)' })).toBeInTheDocument();
   unmountLoadedAgain();
@@ -573,11 +576,11 @@ test('side-by-side split view renders multiple datasets simultaneously and scope
 });
 
 test('all eleven ETL operations can be added and configured in the pipeline workspace', async () => {
-  etlApi.preview.mockImplementation(async (id) => ({
-    preview: id === customerId
-      ? { columns: [{ name: 'order_id', type: 'str' }, { name: 'customer_tier', type: 'str' }], rows: [{ order_id: 'ORD1', customer_tier: 'VIP' }], final_rows: 1 }
-      : { ...preview, columns: [...columns, { name: 'order_date', type: 'datetime' }] },
-  }));
+  etlApi.datasetRows.mockImplementation(async (id) => (
+    id === customerId
+      ? { columns: [{ name: 'order_id', type: 'str' }, { name: 'customer_tier', type: 'str' }], rows: [{ order_id: 'ORD1', customer_tier: 'VIP' }], page: 1, page_size: 25, total_count: 1, total_pages: 1 }
+      : { ...preview, columns: [...columns, { name: 'order_date', type: 'datetime' }] }
+  ));
   await ready(`?datasets=${sourceId},${customerId}`);
   for (const { type } of operations) {
     addOperation(type);
@@ -594,11 +597,11 @@ test('all eleven ETL operations can be added and configured in the pipeline work
 });
 
 test('R2–R4 in builder: conditional date formatting, cast_type restrictions, and type-aware filtering', async () => {
-  etlApi.preview.mockImplementation(async (id) => ({
-    preview: id === customerId
-      ? { columns: [{ name: 'order_id', type: 'str' }, { name: 'joined_at', type: 'datetime' }], rows: [{ order_id: 'ORD1', joined_at: '2026-01-01' }], final_rows: 1 }
-      : preview,
-  }));
+  etlApi.datasetRows.mockImplementation(async (id) => (
+    id === customerId
+      ? { columns: [{ name: 'order_id', type: 'str' }, { name: 'joined_at', type: 'datetime' }], rows: [{ order_id: 'ORD1', joined_at: '2026-01-01' }], page: 1, page_size: 25, total_count: 1, total_pages: 1 }
+      : preview
+  ));
   await ready(`?datasets=${sourceId},${customerId}`);
   expect(screen.queryByRole('button', { name: 'Add Format dates step' })).not.toBeInTheDocument();
 
@@ -665,7 +668,7 @@ test('dragging and dropping applied steps resolves column dependency errors and 
 test('dragging and dropping source tabs persists reordered sourceIds in draft storage while keeping primaryId independent', async () => {
   const userA = { id: 777, username: 'reorder-user' };
   const view = render(<PipelinesPage search={`?datasets=${sourceId},${customerId}`} user={userA} />);
-  await screen.findByText(/First 10 of 12 rows · Original data/);
+  await screen.findByText(/Rows 1–12 of 12/);
 
   const tabs = screen.getAllByRole('tab');
   expect(tabs[0]).toHaveTextContent(/orders\.csv/);
@@ -683,7 +686,7 @@ test('dragging and dropping source tabs persists reordered sourceIds in draft st
 
   view.unmount();
   render(<PipelinesPage search="" user={userA} />);
-  await screen.findByText(/First 10 of 12 rows · Original data/);
+  await screen.findByText(/Rows 1–12 of 12/);
   const restoredTabs = screen.getAllByRole('tab');
   expect(restoredTabs[0]).toHaveTextContent(/customers\.tsv/);
   expect(restoredTabs[1]).toHaveTextContent(/orders\.csv/);
@@ -787,12 +790,13 @@ test('cross-widget DnD between source tabs and concat append order does not coll
 });
 
 test('Escape closes nested DateTimeFilterInput popover before closing open source library', async () => {
-  etlApi.preview.mockResolvedValue({
-    preview: {
-      columns: [{ name: 'order_date', type: 'datetime' }],
-      rows: Array.from({ length: 10 }, () => ({ order_date: '2026-06-15' })),
-      final_rows: 12,
-    },
+  etlApi.datasetRows.mockResolvedValue({
+    columns: [{ name: 'order_date', type: 'datetime' }],
+    rows: Array.from({ length: 10 }, () => ({ order_date: '2026-06-15' })),
+    page: 1,
+    page_size: 25,
+    total_count: 12,
+    total_pages: 1,
   });
   await ready();
   addOperation('filter_rows');
@@ -813,4 +817,42 @@ test('Escape closes nested DateTimeFilterInput popover before closing open sourc
   fireEvent.keyDown(dtInput, { key: 'Escape' });
   expect(screen.queryByRole('region', { name: 'Source library' })).not.toBeInTheDocument();
   expect(screen.getByRole('button', { name: 'Sources (1)' })).toHaveFocus();
+});
+
+test('source preview paginates across all rows and supports changing page size', async () => {
+  etlApi.datasetRows
+    .mockResolvedValueOnce({
+      columns,
+      rows: [{ order_id: 'ORD1', city: 'City 1', amount: 10 }],
+      page: 1,
+      page_size: 25,
+      total_count: 30,
+      total_pages: 2,
+    })
+    .mockResolvedValueOnce({
+      columns,
+      rows: [{ order_id: 'ORD26', city: 'City 26', amount: 260 }],
+      page: 2,
+      page_size: 25,
+      total_count: 30,
+      total_pages: 2,
+    })
+    .mockResolvedValueOnce({
+      columns,
+      rows: [{ order_id: 'ORD1', city: 'City 1', amount: 10 }],
+      page: 1,
+      page_size: 50,
+      total_count: 30,
+      total_pages: 1,
+    });
+
+  render(<PipelinesPage search={sourceSearch} />);
+  await screen.findByText(/Rows 1–25 of 30/);
+  fireEvent.click(screen.getByRole('button', { name: 'Next' }));
+  expect(await screen.findByRole('cell', { name: 'ORD26' })).toBeInTheDocument();
+  expect(etlApi.datasetRows).toHaveBeenLastCalledWith(sourceId, { page: 2, pageSize: 25, signal: expect.any(AbortSignal) });
+
+  fireEvent.change(screen.getByLabelText('Rows per page for orders.csv'), { target: { value: '50' } });
+  await screen.findByText(/Rows 1–30 of 30/);
+  expect(etlApi.datasetRows).toHaveBeenLastCalledWith(sourceId, { page: 1, pageSize: 50, signal: expect.any(AbortSignal) });
 });

@@ -17,6 +17,15 @@ export function dataType(type = '') {
 
 export const CAST_TYPES = ['str', 'int', 'float', 'date'];
 const CAST_TYPE_ALIASES = { string: 'str', integer: 'int', datetime: 'date', dtt: 'date' };
+export const NUMERIC_MERGE_OPERATIONS = ['sum', 'average', 'subtract', 'multiply', 'divide'];
+
+export function isNumericMergeColumns(selectedColumns = [], schema = []) {
+  if (!Array.isArray(selectedColumns) || selectedColumns.length < 2) return false;
+  return selectedColumns.every((name) => {
+    const col = schema.find((item) => item.name === name);
+    return Boolean(col && ['integer', 'float'].includes(dataType(col.type)));
+  });
+}
 
 export function normalizeCastType(toType = '') {
   return CAST_TYPE_ALIASES[toType] || toType;
@@ -98,9 +107,13 @@ export function newStep(type, columns, sources, primaryId) {
   const dateColumn = (columns || []).find((item) => dataType(item.type) === 'datetime')?.name || '';
   const firstFilterOperator = columns?.[0] ? defaultOperatorForType(columns[0].type) : '';
   const other = sources.find((source) => source.id !== primaryId);
+  const mergeCols = columns.slice(0, 2).map((item) => item.name);
+  const mergeConfig = isNumericMergeColumns(mergeCols, columns)
+    ? { columns: mergeCols, newColumnName: uniqueColumnName('merged_column', columns), operation: 'sum' }
+    : { columns: mergeCols, newColumnName: uniqueColumnName('merged_column', columns), separator: ' ' };
   const configs = {
     select_columns: { selectedColumns: columns.map((item) => item.name) },
-    merge_columns: { columns: columns.slice(0, 2).map((item) => item.name), newColumnName: uniqueColumnName('merged_column', columns), separator: ' ' },
+    merge_columns: mergeConfig,
     drop_duplicates: { rules: [{ allColumns: true, columns: [], keep: 'first' }] },
     handle_null: { rules: [{ column, strategy: 'drop' }] },
     cast_type: { conversions: [{ column, toType: 'str' }] },
@@ -139,7 +152,16 @@ export function nextSchema(schema, step, sources) {
   if (step.enabled === false) return schema;
   const config = step.config;
   if (step.type === 'select_columns') return (config.selectedColumns || []).map((name) => schema.find((col) => col.name === name)).filter(Boolean);
-  if (step.type === 'merge_columns') return config.newColumnName?.trim() ? [...schema, { name: config.newColumnName, type: 'string' }] : schema;
+  if (step.type === 'merge_columns') {
+    if (!config.newColumnName?.trim()) return schema;
+    let mergedType = 'string';
+    if (isNumericMergeColumns(config.columns || [], schema)) {
+      const op = config.operation || 'sum';
+      const allInt = (config.columns || []).every((name) => dataType(schema.find((col) => col.name === name)?.type) === 'integer');
+      mergedType = (!['average', 'divide'].includes(op) && allInt) ? 'integer' : 'float';
+    }
+    return [...schema, { name: config.newColumnName, type: mergedType }];
+  }
   if (step.type === 'cast_type') {
     return schema.map((col) => {
       const conv = config.conversions?.find((item) => item.column === col.name);
@@ -222,7 +244,13 @@ export function validateWorkflow(payload, sources, caps) {
     } else if (step.type === 'merge_columns') {
       if ((config.columns?.length || 0) < 2) errors.push(prefix + 'select at least two columns to merge.');
       if (!config.newColumnName?.trim() || config.newColumnName.length > 255) errors.push(prefix + 'enter a new column name up to 255 characters.');
-      if (typeof (config.separator ?? ' ') !== 'string' || (config.separator ?? ' ').length > 32) errors.push(prefix + 'enter a separator up to 32 characters.');
+      if (isNumericMergeColumns(config.columns || [], schema)) {
+        if (config.operation !== undefined && config.operation !== null && !NUMERIC_MERGE_OPERATIONS.includes(config.operation)) {
+          errors.push(prefix + 'choose a supported numeric calculation.');
+        }
+      } else if (typeof (config.separator ?? ' ') !== 'string' || (config.separator ?? ' ').length > 32) {
+        errors.push(prefix + 'enter a separator up to 32 characters.');
+      }
       required.push(...(config.columns || []));
     } else if (step.type === 'join') {
       const right = stepSources.find((source) => source.id === config.datasetId);
@@ -336,6 +364,10 @@ export function describeStep(step, sourcesMeta = {}) {
   }
   if (step.type === 'merge_columns') {
     const cols = c.columns || [];
+    if (c.operation) {
+      const opLabels = { sum: 'Sum', average: 'Average', subtract: 'Subtract', multiply: 'Multiply', divide: 'Divide' };
+      return `Calculate ${opLabels[c.operation] || c.operation} of ${cols.join(', ')} into "${c.newColumnName || ''}"`;
+    }
     return `Merge ${cols.join(', ')} into "${c.newColumnName || ''}" (separator: "${c.separator ?? ' '}")`;
   }
   if (step.type === 'drop_duplicates') {
